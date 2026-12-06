@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.5.3](https://github.com/nexaknight/BetterTrayIcons/compare/v3.5.2...v3.5.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **icons:** cap the search through an app's icon folder ([eeb52a2](https://github.com/nexaknight/BetterTrayIcons/commit/eeb52a20e20393b86303cd976a08c58e3c324fbf))
+* **tooltip:** give the hover title one owner and strip tooltip markup ([9539f70](https://github.com/nexaknight/BetterTrayIcons/commit/9539f703f10a076a45998922911c7a70b57e424b))
+
 ## [3.5.2](https://github.com/nexaknight/BetterTrayIcons/compare/v3.5.1...v3.5.2) (2026-11-28)
 
 
