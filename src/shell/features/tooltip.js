@@ -6,6 +6,7 @@ import Pango from 'gi://Pango';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {displayAppName} from '../../shared/appConfig.js';
 import {clearIds, removeTimer} from '../../shared/lifecycle.js';
 import {isDisposed, trackDisposal} from '../disposal.js';
 import {panelCopies} from '../panelCopies.js';
@@ -17,6 +18,13 @@ const TOOLTIP_MAX_WIDTH_PX = 400;
 const TOOLTIP_GAP_PX = 5;
 
 const TOOLTIP_FADE_MS = 200;
+
+// The SNI spec lets tooltip text carry the notification markup subset, and
+// the label takes it as plain text.
+const MARKUP_BREAK_RE = /<br\s*\/?>/gi;
+const MARKUP_TAG_RE = /<[^>]*>/g;
+const MARKUP_ENTITY_RE = /&(amp|lt|gt|quot|apos);/g;
+const MARKUP_ENTITIES = Object.freeze({amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"});
 
 // Centered so the painted pill has the same box in the panel, the drawer and
 // the popup. In a panel it still takes pointer events over the full bar
@@ -82,6 +90,34 @@ export function syncTooltip(actor, tooltip, settings) {
         tooltip.trigger();
     else
         tooltip.hide();
+}
+
+/**
+ * Picks the text an item's hover label shows, which the Quick Settings row
+ * and the copies on other monitors take over from it. The user's rename wins,
+ * then the title the item publishes. An item that publishes only a tooltip,
+ * as Electron does, shows that before a name guessed from its process.
+ */
+export function hoverTitle(config, {fallback = null, title = null, toolTip = null} = {}) {
+    const isToolTipNamed = !config.custom_title && !title;
+    const toolTipLine = isToolTipNamed ? plainToolTipLine(toolTip) : null;
+    return toolTipLine || displayAppName(config, fallback);
+}
+
+// The label is one line, so the description only stands in for a missing title
+function plainToolTipLine(toolTip) {
+    if (!toolTip)
+        return null;
+    return [toolTip.title, toolTip.description].map(plainText).find(Boolean) ?? null;
+}
+
+function plainText(markup) {
+    return markup
+        .replace(MARKUP_BREAK_RE, ' ')
+        .replace(MARKUP_TAG_RE, '')
+        .replace(MARKUP_ENTITY_RE, (_entity, name) => MARKUP_ENTITIES[name])
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 // The accessible name follows the tooltip switch so screen readers and the

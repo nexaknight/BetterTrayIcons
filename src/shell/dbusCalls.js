@@ -8,15 +8,20 @@ import {readFileText} from '../shared/asyncIo.js';
 // this one is a wire format other processes read.
 const SNI_ITEM_ADDRESS_SEPARATOR = '@';
 
-export function getItemAddress(busName, objectPath) {
-    return `${busName}${SNI_ITEM_ADDRESS_SEPARATOR}${objectPath}`;
-}
-
 const INTERFACE_FILES = Object.freeze({
     item: 'StatusNotifierItem.xml',
     watcher: 'StatusNotifierWatcher.xml',
     menu: 'DBusMenu.xml',
 });
+
+// The spec's ToolTip is icon name, icon pixmaps, title and description
+const TOOL_TIP_SIGNATURE = '(sa(iiay)ss)';
+const TOOL_TIP_TITLE_INDEX = 2;
+const TOOL_TIP_DESCRIPTION_INDEX = 3;
+
+export function getItemAddress(busName, objectPath) {
+    return `${busName}${SNI_ITEM_ADDRESS_SEPARATOR}${objectPath}`;
+}
 
 export async function loadInterfaces(extensionDir) {
     const dir = extensionDir.get_child('interfaces');
@@ -38,6 +43,25 @@ export async function refreshStringOnProxy(proxy, propertyName) {
 // Callers reading a pixmap opt out of the cache, a peer-sized variant would
 // otherwise sit in shell memory for the app's lifetime.
 export async function refreshPropertyOnProxy(proxy, propertyName, {cache = true} = {}) {
+    const variant = await _readProperty(proxy, propertyName);
+    if (!variant)
+        return null;
+    if (cache)
+        proxy.set_cached_property(propertyName, variant);
+    return variant.deep_unpack();
+}
+
+// Only the two texts leave here, the tooltip's own pixmaps are peer-sized and
+// never shown. A peer serving another type reads as no tooltip.
+export async function refreshToolTipOnProxy(proxy) {
+    const variant = await _readProperty(proxy, 'ToolTip');
+    if (variant?.get_type_string() !== TOOL_TIP_SIGNATURE)
+        return null;
+    const text = index => variant.get_child_value(index).get_string()[0];
+    return {title: text(TOOL_TIP_TITLE_INDEX), description: text(TOOL_TIP_DESCRIPTION_INDEX)};
+}
+
+async function _readProperty(proxy, propertyName) {
     try {
         const result = await proxy.get_connection().call(
             proxy.get_name(),
@@ -50,13 +74,7 @@ export async function refreshPropertyOnProxy(proxy, propertyName, {cache = true}
             -1,
             null
         );
-
-        const [variant] = result.deep_unpack();
-        const value = variant.deep_unpack();
-
-        if (cache)
-            proxy.set_cached_property(propertyName, variant);
-        return value;
+        return result.get_child_value(0).get_variant();
     } catch {
         return null;
     }

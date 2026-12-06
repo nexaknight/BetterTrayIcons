@@ -6,7 +6,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
 import {warn} from '../../shared/logging.js';
-import {configRenderDelta, displayAppName, reseedIfForgotten, unreadBadgeEnabled, updateAppConfig} from '../../shared/appConfig.js';
+import {configRenderDelta, reseedIfForgotten, unreadBadgeEnabled, updateAppConfig} from '../../shared/appConfig.js';
 import {disconnectAll, disposeAll, ruleDispatcher} from '../../shared/lifecycle.js';
 import {attachStatusIcon, setBadgeContent, setIconContent} from '../icons/iconContent.js';
 import {connectColorSetChanges, refreshTrayStyle, syncHoverStyle} from '../trayStyle.js';
@@ -15,7 +15,7 @@ import {isDisposed, trackDisposal} from '../disposal.js';
 import {createPanelMenu, destroyMenuSafely, menuAnchorFor, menuManagerFor, POPUP_ANIMATION_NONE} from '../popupMenus.js';
 import {configuredIcon, themedIconContent} from '../icons/iconResolver.js';
 import {addUnreadListener, inFrontActionFor, unreadBadge, unreadTargets} from '../features/launcherEntries.js';
-import {applyTitle, createTrayActor, syncTooltip} from '../features/tooltip.js';
+import {applyTitle, createTrayActor, hoverTitle, syncTooltip} from '../features/tooltip.js';
 import {DRAG_SETTING_KEYS, setupIconDragSource, syncDragEnabled} from '../features/dragAndDrop.js';
 import {bindTrayClicks} from '../features/clickController.js';
 import {TRAY_STYLE_KEYS} from '../../const.js';
@@ -258,7 +258,7 @@ export class BackgroundAppsProxyIcon {
     // the config name the prefs row renders.
     _updateTitle() {
         applyTitle(this.actor, this._tooltip, this._settings,
-            displayAppName(this._config, this._app.get_name()));
+            hoverTitle(this._config, {fallback: this._app.get_name()}));
     }
 
     destroy() {

@@ -12,13 +12,12 @@ import {
     setAppConfigValue,
     updateAppConfig,
     reseedIfForgotten,
-    formatAppName,
     isVolatileIconName,
     unreadBadgeEnabled,
     SCROLL_ACTION_DEFAULT,
 } from '../../shared/appConfig.js';
 import {clearIds, debounceTo, disconnectSignal, disconnectAll, disposeAll, removeTimer, ruleDispatcher} from '../../shared/lifecycle.js';
-import {getItemAddress, refreshPropertyOnProxy, refreshStringOnProxy} from '../dbusCalls.js';
+import {getItemAddress, refreshPropertyOnProxy, refreshStringOnProxy, refreshToolTipOnProxy} from '../dbusCalls.js';
 import {identifyApp, resolveTrayIcon} from '../icons/iconResolver.js';
 import {pickDisplayTitle} from '../identity/appId.js';
 import {forgetItem} from '../identity/itemSplit.js';
@@ -33,7 +32,7 @@ import {DBusMenuClient} from './dbusMenuClient.js';
 import {RemoteMenuPlacement} from './remoteMenuPlacement.js';
 import {bindTrayClicks} from '../features/clickController.js';
 import {DRAG_SETTING_KEYS, setupIconDragSource, syncDragEnabled} from '../features/dragAndDrop.js';
-import {applyTitle, createTrayActor, syncTooltip} from '../features/tooltip.js';
+import {applyTitle, createTrayActor, hoverTitle, syncTooltip} from '../features/tooltip.js';
 import {TRAY_STYLE_KEYS} from '../../const.js';
 
 const ICON_UPDATE_DELAY_MS = 20;
@@ -61,23 +60,6 @@ const ICON_RESOLVE_KEYS = Object.freeze([
     'icon-color',
     'enable-custom-icon-style',
 ]);
-
-/**
- * The text of an SNI ToolTip property, `(sa(iiay)ss)`: its title and its
- * description, one per line.
- *
- * @param {Array|null} toolTip the unpacked property
- * @returns {string|null} the text, null when there is none
- */
-function toolTipText(toolTip) {
-    if (!Array.isArray(toolTip))
-        return null;
-    const text = [toolTip[2], toolTip[3]]
-        .filter(part => typeof part === 'string' && part.trim())
-        .join('\n')
-        .trim();
-    return text || null;
-}
 
 export class TrayIcon {
     constructor(menuInterfaceXml, busName, objectPath, settings, proxy, onReady, onDestroy, onCloseMenu, onDragStateChange = null, onStatusChange, onShownIconChange) {
@@ -588,40 +570,31 @@ export class TrayIcon {
     }
 
     async _updateTitle() {
-        if (this._isDestroyed)
-            return;
-
         const generation = ++this._titleGen;
-        let title = getAppConfigValue(this._settings, this.appId, 'custom_title');
-        if (!title) {
-            const raw = await refreshStringOnProxy(this._proxy, 'Title');
+        let published = null;
+        if (!getAppConfigValue(this._settings, this.appId, 'custom_title')) {
+            const [title, toolTip] = await Promise.all([
+                refreshStringOnProxy(this._proxy, 'Title'),
+                refreshToolTipOnProxy(this._proxy),
+            ]);
             if (this._isDestroyed || generation !== this._titleGen)
                 return;
-
-            // A rename can land while the proxy roundtrip is in flight.
-            const freshCustom = getAppConfigValue(this._settings, this.appId, 'custom_title');
-            title = freshCustom ?? pickDisplayTitle({
-                title: raw, processName: this._processName, appId: this.appId, busName: this.busName,
-            });
-
-            // The prefs render the name from the config, never from the bus, so
-            // a NewTitle only reaches them through here.
-            if (this.appId && !freshCustom)
-                updateAppConfig(this._settings, this.appId, {title});
-
-            title = formatAppName(title);
-
-            // Electron and Chromium apps set a ToolTip but no Title: show it
-            // rather than a name guessed from the process.
-            if (!raw && !freshCustom) {
-                const toolTip = toolTipText(await refreshPropertyOnProxy(this._proxy, 'ToolTip'));
-                if (this._isDestroyed || generation !== this._titleGen)
-                    return;
-                title = toolTip ?? title;
-            }
+            published = {title, toolTip};
         }
 
-        applyTitle(this.actor, this._tooltip, this._settings, title);
+        // Read after the roundtrip, a rename can land while it is in flight
+        const config = getAppConfigMap(this._settings)[this.appId] ?? {};
+        if (published && !config.custom_title) {
+            config.title = pickDisplayTitle({
+                title: published.title, processName: this._processName, appId: this.appId, busName: this.busName,
+            });
+            // The prefs render the name from the config, never from the bus, so
+            // a NewTitle only reaches them through here.
+            if (this.appId)
+                updateAppConfig(this._settings, this.appId, {title: config.title});
+        }
+
+        applyTitle(this.actor, this._tooltip, this._settings, hoverTitle(config, published ?? {}));
     }
 
     async _updateMenuPath() {

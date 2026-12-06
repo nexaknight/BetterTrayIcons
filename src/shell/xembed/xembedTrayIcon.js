@@ -3,12 +3,12 @@ import GLib from 'gi://GLib';
 import Mtk from 'gi://Mtk';
 import St from 'gi://St';
 
-import {displayAppName, getAppConfigMap, getAppConfigValue, updateAppConfig, reseedIfForgotten} from '../../shared/appConfig.js';
+import {getAppConfigMap, getAppConfigValue, updateAppConfig, reseedIfForgotten} from '../../shared/appConfig.js';
 import {configuredIcon} from '../icons/iconResolver.js';
 import {setIconContent} from '../icons/iconContent.js';
 import {clearIds, disconnectSignal, disconnectAll, disposeAll, removeTimer, ruleDispatcher} from '../../shared/lifecycle.js';
 import {DRAG_SETTING_KEYS, setupIconDragSource, syncDragEnabled} from '../features/dragAndDrop.js';
-import {applyTitle, createTrayActor, syncTooltip} from '../features/tooltip.js';
+import {applyTitle, createTrayActor, hoverTitle, syncTooltip} from '../features/tooltip.js';
 import {applyIconChrome, connectColorSetChanges, syncHoverStyle, trayIconStyleFor} from '../trayStyle.js';
 import {connectSurfaceChanges} from '../actorPlacement.js';
 import {isDisposed} from '../disposal.js';
@@ -306,7 +306,7 @@ export class XEmbedTrayIcon {
 
     _updateTitle() {
         const config = getAppConfigMap(this._settings)[this.appId] ?? {};
-        const title = displayAppName(config, this.appId || this._metaTitle);
+        const title = hoverTitle(config, {fallback: this.appId || this._metaTitle});
         applyTitle(this.actor, this._tooltip, this._settings, title);
     }
 
