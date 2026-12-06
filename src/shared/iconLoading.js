@@ -31,9 +31,13 @@ const SURROGATE_LAST = 0xdfff;
 
 const ICON_FILE_EXTENSIONS = Object.freeze(['.png', '.svg', '.xpm', '.ico']);
 
-// Deep enough for <path>/hicolor/22x22/apps/foo.png, shallow enough that an
-// app pointing IconThemePath at a large tree can't stall a resolve.
+// Deep enough for <path>/hicolor/22x22/apps/foo.png
 const ICON_THEME_TREE_MAX_DEPTH = 4;
+
+// An app's own icon folder stays far below this. A path into a shared tree
+// like /usr/share/icons runs dry here instead of listing every installed
+// theme on each icon change.
+const ICON_THEME_TREE_MAX_ENTRIES = 2000;
 
 // A snap carries its revision ahead of the theme tree, so the size is the last
 // size-shaped segment, not the first. The lookahead keeps the trailing slash so
@@ -203,39 +207,58 @@ function _candidatePaths(iconName, themePath) {
 }
 
 async function _findIconInThemeTree(dir, wanted, targetSize, cancellable) {
+    const matches = await _iconsInLevel([dir], wanted,
+        {entriesLeft: ICON_THEME_TREE_MAX_ENTRIES, levelsLeft: ICON_THEME_TREE_MAX_DEPTH}, cancellable);
+
     let best = null;
     let bestScore = Infinity;
-
-    const walk = async (current, depth) => {
-        if (depth > ICON_THEME_TREE_MAX_DEPTH)
-            return;
-        let children;
-        try {
-            children = await current.enumerate_children_async('standard::name,standard::type',
-                Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT, cancellable);
-        } catch {
-            return;
+    for (const path of matches) {
+        const score = _sizeDistance(path, targetSize);
+        // A tree whose paths carry no size segment scores every file
+        // Infinity, and Infinity < Infinity would keep none of them.
+        if (best === null || score < bestScore) {
+            bestScore = score;
+            best = path;
         }
-        for await (const info of children) {
-            const child = children.get_child(info);
-            if (info.get_file_type() === Gio.FileType.DIRECTORY) {
-                await walk(child, depth + 1);
-                continue;
-            }
-            if (!wanted.has(info.get_name()))
-                continue;
-            const score = _sizeDistance(child.get_path(), targetSize);
-            // A tree whose paths carry no size segment scores every file
-            // Infinity, and Infinity < Infinity would keep none of them.
-            if (best === null || score < bestScore) {
-                bestScore = score;
-                best = child.get_path();
-            }
-        }
-    };
-    await walk(dir, 0);
-
+    }
     return best;
+}
+
+// Level by level, and every folder of a level gets an equal share of the
+// entries left, so one huge folder can't use up the search for its siblings.
+async function _iconsInLevel(dirs, wanted, {entriesLeft, levelsLeft}, cancellable) {
+    const share = Math.floor(entriesLeft / dirs.length);
+    if (!share)
+        return [];
+
+    const children = (await Promise.all(dirs.map(dir => _listChildren(dir, share, cancellable)))).flat();
+    const matches = children
+        .filter(child => !child.isDirectory && wanted.has(child.file.get_basename()))
+        .map(child => child.file.get_path());
+    const subdirs = children.filter(child => child.isDirectory).map(child => child.file);
+    if (!levelsLeft || !subdirs.length)
+        return matches;
+
+    const deeper = await _iconsInLevel(subdirs, wanted,
+        {entriesLeft: entriesLeft - children.length, levelsLeft: levelsLeft - 1}, cancellable);
+    return [...matches, ...deeper];
+}
+
+// One call for the whole folder. The enumerator's own async iterator fetches
+// a single file per roundtrip.
+async function _listChildren(dir, limit, cancellable) {
+    try {
+        const enumerator = await dir.enumerate_children_async('standard::name,standard::type',
+            Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT, cancellable);
+        const infos = await enumerator.next_files_async(limit, GLib.PRIORITY_DEFAULT, cancellable);
+        enumerator.close_async(GLib.PRIORITY_DEFAULT, null).catch(() => {});
+        return infos.map(info => ({
+            file: enumerator.get_child(info),
+            isDirectory: info.get_file_type() === Gio.FileType.DIRECTORY,
+        }));
+    } catch {
+        return [];
+    }
 }
 
 function _sizeDistance(path, targetSize) {
