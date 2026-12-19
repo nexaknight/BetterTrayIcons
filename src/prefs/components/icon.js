@@ -3,7 +3,18 @@ import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
 import Adw from 'gi://Adw';
 
-import {buildSymbolicCandidates, emojiText, isEmojiIcon, orderThemedNames, themedIcon, pathOrThemedIcon, probeIconPaths, resolveIcon, tintedSymbolicIcon, symbolicTint} from '../../shared/iconLoading.js';
+import {
+    buildSymbolicCandidates,
+    emojiText,
+    isEmojiIcon,
+    orderThemedNames,
+    themedIcon,
+    pathOrThemedIcon,
+    probeIconPaths,
+    resolveIcon,
+    tintedSymbolicIcon,
+    symbolicTint,
+} from '../../shared/iconLoading.js';
 import {fileExists} from '../../shared/asyncIo.js';
 import {readShownIcons, SHOWN_ICONS_PATH, watchRuntimeFile} from '../../shared/appConfig.js';
 import {editsLightSet} from '../../shared/colorVariant.js';

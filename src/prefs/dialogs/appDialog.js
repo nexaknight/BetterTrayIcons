@@ -3,7 +3,19 @@ import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 import {gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import {setAppConfigValue, deleteAppConfig, defaultAppName, displayAppName, orderedAppIds, readVisibleOrder, setAppPriorities, getAppConfigMap, whenInFrontOf, WHEN_IN_FRONT_NONE, SCROLL_ACTION_DEFAULT} from '../../shared/appConfig.js';
+import {
+    setAppConfigValue,
+    deleteAppConfig,
+    defaultAppName,
+    displayAppName,
+    orderedAppIds,
+    readVisibleOrder,
+    setAppPriorities,
+    getAppConfigMap,
+    whenInFrontOf,
+    WHEN_IN_FRONT_NONE,
+    SCROLL_ACTION_DEFAULT,
+} from '../../shared/appConfig.js';
 import {themeProbeKey} from '../../shared/iconLoading.js';
 import {clearIds, connectScoped, debounceTo, removeTimer} from '../../shared/lifecycle.js';
 import {createButton, createIconButton} from '../components/button.js';

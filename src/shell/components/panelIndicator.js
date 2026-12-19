@@ -355,9 +355,8 @@ export const PanelIndicator = GObject.registerClass({GTypeName: 'BetterTrayIcons
         }
 
         _releaseDragGrab() {
-            if (!this._dragGrabActor)
-                return;
-            this._dragGrabActor._sourceActor = null;
+            if (this._dragGrabActor)
+                this._dragGrabActor._sourceActor = null;
             this._dragGrabActor = null;
         }
 

@@ -3,7 +3,6 @@ import GObject from 'gi://GObject';
 import St from 'gi://St';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 
-import {error} from '../../shared/logging.js';
 import {disconnectAll} from '../../shared/lifecycle.js';
 import {isDisposed} from '../disposal.js';
 
@@ -34,8 +33,7 @@ export class DraggableTrayIcon extends GObject.Object {
 
         // Attaching DND.makeDraggable eagerly leaves the actor half-grabbed and
         // blocks click events, so it waits for setEnabled(true).
-        this._enabled = false;
-        this._initialized = false;
+        this._draggable = null;
         this._isDragging = false;
         this._draggableSignals = [];
     }
@@ -44,17 +42,11 @@ export class DraggableTrayIcon extends GObject.Object {
         this._clickController = controller;
     }
 
-    setEnabled(enabled) {
-        if (enabled === this._enabled)
-            return;
-
-        if (enabled) {
-            this._initDraggable();
-            this._enabled = this._initialized;
-        } else {
-            this._enabled = false;
+    setEnabled(isEnabled) {
+        if (!isEnabled)
             this._teardownDraggable();
-        }
+        else if (!this._draggable)
+            this._initDraggable();
     }
 
     get appId() {
@@ -94,37 +86,24 @@ export class DraggableTrayIcon extends GObject.Object {
     }
 
     _initDraggable() {
-        if (this._initialized)
-            return;
-
-        try {
-            this._draggable = DND.makeDraggable(this._actor, {
-                dragActorMaxSize: DRAG_ACTOR_MAX_SIZE_PX,
-                dragActorOpacity: DRAG_ACTOR_OPACITY,
-            });
-            // GNOME's DND module passes actor._delegate as the source to drop targets.
-            // Without this, acceptDrop rejects every drop.
-            this._actor._delegate = this;
-
-            this._actor._draggable = this._draggable;
-
-            this._connectSignals();
-            this._initialized = true;
-        } catch (e) {
-            error(`DraggableTrayIcon: Init failed for ${this._appId}`, e);
-        }
+        this._draggable = DND.makeDraggable(this._actor, {
+            dragActorMaxSize: DRAG_ACTOR_MAX_SIZE_PX,
+            dragActorOpacity: DRAG_ACTOR_OPACITY,
+        });
+        // GNOME's DND module passes actor._delegate as the source to drop targets.
+        // Without this, acceptDrop rejects every drop.
+        this._actor._delegate = this;
+        this._actor._draggable = this._draggable;
+        this._connectSignals();
     }
 
     _teardownDraggable() {
-        if (!this._initialized)
-            return;
-
         this._cancelActiveDrag();
 
         disconnectAll(this, this._draggable, '_draggableSignals');
         // Plain assignments, no easing. Animating scale on an actor being torn
         // down produced NaN allocations and crashed the shell.
-        if (!isDisposed(this._actor)) {
+        if (this._draggable && !isDisposed(this._actor)) {
             this._actor.remove_all_transitions();
             this._actor.opacity = 255;
             this._actor.scale_x = 1.0;
@@ -137,7 +116,6 @@ export class DraggableTrayIcon extends GObject.Object {
             this._actor._draggable = null;
         }
         this._draggable = null;
-        this._initialized = false;
         this._isDragging = false;
     }
 

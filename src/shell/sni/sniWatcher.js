@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {warn, warnOnce, error} from '../../shared/logging.js';
+import {isCancelledError} from '../../shared/asyncIo.js';
 import {clearIds, disposeAll, removeTimer} from '../../shared/lifecycle.js';
 import {getItemAddress, callDBusDaemon} from '../dbusCalls.js';
 import {TrayIcon} from './trayIcon.js';
@@ -33,7 +34,7 @@ export class SniWatcher {
         this._freedesktopWatcherId = 0;
         this._retryWatchId = 0;
         this._nameWatchers = new Map();
-        this._disabled = false;
+        this._cancellable = new Gio.Cancellable();
 
         // Both bus names trigger a scan when owned. Run it once.
         this._scanTimeoutId = 0;
@@ -43,12 +44,11 @@ export class SniWatcher {
     }
 
     enable() {
-        this._disabled = false;
         this._claimWatcher();
     }
 
     disable() {
-        this._disabled = true;
+        this._cancellable.cancel();
         clearIds(this, removeTimer, '_scanTimeoutId');
         clearIds(this, Gio.bus_unwatch_name, '_retryWatchId');
         this._releaseWatcher();
@@ -56,7 +56,7 @@ export class SniWatcher {
         this._items.forEach(item => item.destroy());
         this._items.clear();
         this._pending.clear();
-        this._nameWatchers.forEach(watcherId => Gio.bus_unwatch_name(watcherId));
+        this._nameWatchers.forEach(({watcherId}) => Gio.bus_unwatch_name(watcherId));
         this._nameWatchers.clear();
     }
 
@@ -114,12 +114,12 @@ export class SniWatcher {
     // A GError stack says nothing about the one thing that helps here, which
     // tray extension to turn off.
     async _onWatcherTaken(name) {
-        if (this._disabled)
+        const owner = await this._nameOwner(name);
+        if (this._cancellable.is_cancelled())
             return;
 
         this._waitForWatcherName(name);
 
-        const owner = await this._nameOwner(name);
         const holder = owner === Gio.DBus.session.get_unique_name()
             ? `another tray extension inside this shell (${owner})`
             : owner || 'another StatusNotifierWatcher';
@@ -145,9 +145,6 @@ export class SniWatcher {
     }
 
     _retakeWatcher() {
-        if (this._disabled)
-            return;
-
         this._releaseWatcher();
         this._claimWatcher();
     }
@@ -174,7 +171,7 @@ export class SniWatcher {
     async _initialScan() {
         try {
             const result = await callDBusDaemon(Gio.DBus.session,
-                'ListNames', null, new GLib.VariantType('(as)'));
+                'ListNames', null, new GLib.VariantType('(as)'), this._cancellable);
 
             const [names] = result.deep_unpack();
 
@@ -187,16 +184,20 @@ export class SniWatcher {
 
             const owners = await Promise.all(
                 itemNames.map(name => this._nameOwner(name)));
+            // Some owners can answer before a disable and the rest never
+            this._cancellable.set_error_if_cancelled();
 
             // A client that owns a name but registered an object path is
             // already in, and its item may not live at the default path.
+            // A second name at the default path is another tray, see _nameForId.
             for (const [index, name] of itemNames.entries()) {
                 const owner = owners[index];
-                if (owner && !this._ownerHasItem(owner))
+                if (owner && !this._ownerHasItemElsewhere(owner))
                     this._registerItem(owner, DEFAULT_ITEM_OBJECT_PATH, name);
             }
         } catch (e) {
-            warn(`SniWatcher: Initial scan failed: ${e.message}`);
+            if (!isCancelledError(e))
+                warn(`SniWatcher: Initial scan failed: ${e.message}`);
         }
     }
 
@@ -210,20 +211,38 @@ export class SniWatcher {
         let objectPath = DEFAULT_ITEM_OBJECT_PATH;
         let watchedName;
 
+        // Electron 43.4.1 glues the object path onto the bus name
+        let serviceName = service;
+        const pathStart = service.indexOf('/');
+        if (pathStart > 0) {
+            serviceName = service.slice(0, pathStart);
+            objectPath = service.slice(pathStart);
+        }
+
         if (service.startsWith('/')) {
             objectPath = service;
-        } else if (service.startsWith('org.kde') || service.startsWith('org.freedesktop')) {
+        } else if (serviceName.startsWith('org.kde') || serviceName.startsWith('org.freedesktop')) {
             // Only the bus-name owner may register an item under that name,
             // otherwise any app could plant an icon for another one.
-            if (sender && !await this._senderOwnsName(sender, service)) {
+            if (sender && !await this._senderOwnsName(sender, serviceName)) {
                 invocation.return_dbus_error(
                     'org.freedesktop.DBus.Error.AccessDenied',
-                    `Sender does not own ${service}`
+                    `Sender does not own ${serviceName}`
                 );
                 return;
             }
-            busName = sender || service;
-            watchedName = service;
+            busName = sender || serviceName;
+            watchedName = serviceName;
+        }
+
+        // A proxy on an invalid path never reports back, the item would
+        // stay pending
+        if (!GLib.Variant.is_object_path(objectPath)) {
+            invocation.return_dbus_error(
+                'org.freedesktop.DBus.Error.InvalidArgs',
+                `${objectPath} is not an object path`
+            );
+            return;
         }
 
         this._registerItem(busName, objectPath, watchedName);
@@ -259,24 +278,22 @@ export class SniWatcher {
         try {
             const result = await callDBusDaemon(Gio.DBus.session,
                 'GetNameOwner', new GLib.Variant('(s)', [name]),
-                new GLib.VariantType('(s)'));
+                new GLib.VariantType('(s)'), this._cancellable);
             return result.deep_unpack()[0];
         } catch {
             return null;
         }
     }
 
-    _ownerHasItem(owner) {
-        return [...this._items.values()].some(item => item.busName === owner) ||
-            [...this._pending.values()].includes(owner);
+    _ownerHasItemElsewhere(owner) {
+        const defaultId = getItemAddress(owner, DEFAULT_ITEM_OBJECT_PATH);
+        const isElsewhere = (id, busName) => busName === owner && id !== defaultId;
+        return [...this._items].some(([id, item]) => isElsewhere(id, item.busName)) ||
+            [...this._pending].some(([id, busName]) => isElsewhere(id, busName));
     }
 
     _registerItem(busName, objectPath, watchedName = busName) {
-        // The disabled check covers awaits (initial scan, owner check) that
-        // resolve after disable() and would re-populate the cleared maps.
-        if (this._disabled)
-            return;
-
+        busName = this._nameForId(busName, objectPath, watchedName);
         const id = getItemAddress(busName, objectPath);
 
         if (this._items.has(id) || this._pending.has(id))
@@ -285,9 +302,10 @@ export class SniWatcher {
         this._pending.set(id, busName);
         this._watchName(id, watchedName);
 
+        // Calls go to the registered name, see callItem
         new this._itemProxyClass(
             Gio.DBus.session,
-            busName,
+            watchedName,
             objectPath,
             (proxy, proxyError) => {
                 // The owner died mid-registration or the watcher was disabled.
@@ -327,27 +345,36 @@ export class SniWatcher {
         );
     }
 
+    // Electron 43.4.0 serves every tray of a process at one path,
+    // each under its own name, so a second name keys its item by that name
+    _nameForId(busName, objectPath, watchedName) {
+        const takenName = this._nameWatchers.get(getItemAddress(busName, objectPath))?.name;
+        const isSecondName = ![undefined, busName, watchedName].includes(takenName);
+        return isSecondName ? watchedName : busName;
+    }
+
     // One watch per item name, the daemon filters per match rule, so the
     // shell only wakes for names it tracks. A client drops its item by
     // releasing the name it registered while its connection lives on.
     _watchName(id, name) {
         if (this._nameWatchers.has(id) || name.startsWith('/'))
             return;
-        this._nameWatchers.set(id, Gio.bus_watch_name(
+        const watcherId = Gio.bus_watch_name(
             Gio.BusType.SESSION,
             name,
             Gio.BusNameWatcherFlags.NONE,
             null,
             () => this._onNameVanished(id)
-        ));
+        );
+        this._nameWatchers.set(id, {name, watcherId});
     }
 
     _unwatchName(id) {
-        const watcherId = this._nameWatchers.get(id);
-        if (!watcherId)
+        const watch = this._nameWatchers.get(id);
+        if (!watch)
             return;
 
-        Gio.bus_unwatch_name(watcherId);
+        Gio.bus_unwatch_name(watch.watcherId);
         this._nameWatchers.delete(id);
     }
 

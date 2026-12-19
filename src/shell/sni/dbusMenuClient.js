@@ -12,7 +12,20 @@ import {clearIds, debounceTo, disposeAll, removeTimer} from '../../shared/lifecy
 import {isDisposed, trackDisposal} from '../disposal.js';
 import {stageScaleFactor} from '../actorPlacement.js';
 import {themeIconFile} from '../icons/iconResolver.js';
-import {applyMenuBoxStyle, bindCollapsibleLook, closeMenuChain, FlyoutMenu, keepsOverflowOpen, menuAnimation, menuForegroundColor, overlayScrollbar, POPUP_ANIMATION_FULL, POPUP_ANIMATION_NONE, styleCollapsible, submenuFitsInline} from '../popupMenus.js';
+import {
+    applyMenuBoxStyle,
+    bindCollapsibleLook,
+    closeMenuChain,
+    FlyoutMenu,
+    keepsOverflowOpen,
+    menuAnimation,
+    menuForegroundColor,
+    overlayScrollbar,
+    POPUP_ANIMATION_FULL,
+    POPUP_ANIMATION_NONE,
+    styleCollapsible,
+    submenuFitsInline,
+} from '../popupMenus.js';
 
 const GEOMETRY_SETTLE_MS = 50;
 

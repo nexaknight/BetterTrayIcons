@@ -41,7 +41,6 @@ export class BackgroundAppsProxyIcon {
         this._message = entry.message;
         this._onAfterClick = onAfterClick;
         this._onQuit = onQuit;
-        this._isDestroyed = false;
         this._actorSignals = [];
         this._settingsSignals = [];
         this._menu = null;
@@ -136,10 +135,7 @@ export class BackgroundAppsProxyIcon {
             {match: key => key === 'icon-size', run: () => this._syncBadge()},
         ];
         this._settingsSignals.push(this._settings.connect('changed', ruleDispatcher(rules)));
-        const applyColorSet = () => {
-            if (!this._isDestroyed)
-                refreshTrayStyle(this.actor, this._iconActor, this._settings);
-        };
+        const applyColorSet = () => refreshTrayStyle(this.actor, this._iconActor, this._settings);
         this._colorSetWatch = connectColorSetChanges(this._settings, applyColorSet);
         connectSurfaceChanges(this.actor, applyColorSet);
     }
@@ -213,7 +209,7 @@ export class BackgroundAppsProxyIcon {
     async _quit(timestamp) {
         // The Background Apps menu follows the portal list on its own
         if (await requestQuit(this._app, this._flatpakId, timestamp))
-            this._onQuit?.();
+            this._onQuit();
     }
 
     _applyConfig() {
@@ -262,16 +258,12 @@ export class BackgroundAppsProxyIcon {
     }
 
     destroy() {
-        if (this._isDestroyed)
-            return;
-        this._isDestroyed = true;
-
         this._unreadUnsub();
         this._unreadUnsub = null;
 
+        disconnectAll(this, this.actor, '_actorSignals');
         disposeAll(this, 'destroy', '_draggable', '_tooltip');
         disconnectAll(this, this._settings, '_settingsSignals');
-        disconnectAll(this, this.actor, '_actorSignals');
         disposeAll(this, 'disconnect', '_colorSetWatch');
 
         this._destroyMenu();

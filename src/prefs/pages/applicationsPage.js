@@ -13,7 +13,18 @@ import {GONE_ICON_NAME, probeGoneApps} from '../appPresence.js';
 import {createButton, createIconButton, createMenuButton} from '../components/button.js';
 import {createImage} from '../components/image.js';
 import {createBadgeLine, setBadges} from '../components/badge.js';
-import {applyIconPreview, applyResolvedIcon, devicePixelSize, prefsSymbolicTint, resolveAppIcon, themeIconFile, tintSource, watchShownIcons, NEXT_ICON_NAME, RESET_ICON_NAME} from '../components/icon.js';
+import {
+    applyIconPreview,
+    applyResolvedIcon,
+    devicePixelSize,
+    prefsSymbolicTint,
+    resolveAppIcon,
+    themeIconFile,
+    tintSource,
+    watchShownIcons,
+    NEXT_ICON_NAME,
+    RESET_ICON_NAME,
+} from '../components/icon.js';
 import {createActionRow, createBadgedActionRow} from '../components/row.js';
 import {addToast} from '../components/sidebar.js';
 import {showConfirmationDialog} from '../components/dialog.js';

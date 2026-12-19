@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Mtk from 'gi://Mtk';
 import St from 'gi://St';
@@ -6,6 +7,8 @@ import St from 'gi://St';
 import {getAppConfigMap, getAppConfigValue, updateAppConfig, reseedIfForgotten} from '../../shared/appConfig.js';
 import {configuredIcon} from '../icons/iconResolver.js';
 import {setIconContent} from '../icons/iconContent.js';
+import {isCancelledError} from '../../shared/asyncIo.js';
+import {warn} from '../../shared/logging.js';
 import {clearIds, disconnectSignal, disconnectAll, disposeAll, removeTimer, ruleDispatcher} from '../../shared/lifecycle.js';
 import {DRAG_SETTING_KEYS, setupIconDragSource, syncDragEnabled} from '../features/dragAndDrop.js';
 import {applyTitle, createTrayActor, hoverTitle, syncTooltip} from '../features/tooltip.js';
@@ -44,7 +47,7 @@ export class XEmbedTrayIcon {
         this._onDestroy = onDestroy;
         this._onAfterClick = onAfterClick;
         this._onDragStateChange = onDragStateChange;
-        this._isDestroyed = false;
+        this._cancellable = new Gio.Cancellable();
         this._pendingClickId = 0;
         this._actorSignals = [];
         this._settingsSignals = [];
@@ -194,8 +197,7 @@ export class XEmbedTrayIcon {
         clearIds(this, removeTimer, '_pendingClickId');
         this._pendingClickId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             this._pendingClickId = 0;
-            if (!this._isDestroyed)
-                this._icon.click(eventCopy);
+            this._icon.click(eventCopy);
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -235,13 +237,14 @@ export class XEmbedTrayIcon {
         }
         const eventCopy = event.copy();
         this._windowsInFront().then(windows => {
-            if (this._isDestroyed)
-                return;
             const frontWindow = global.display.focus_window;
             if (windows?.includes(frontWindow))
                 inFrontAction(windows, frontWindow);
             else
                 this._icon.click(eventCopy);
+        }).catch(e => {
+            if (!isCancelledError(e))
+                warn(`Wine click on ${this.appId} failed: ${e.message}`);
         });
     }
 
@@ -249,7 +252,7 @@ export class XEmbedTrayIcon {
     // through the prefix. Any other X11 tray app owns its windows itself.
     _windowsInFront() {
         if (this._wineKey)
-            return prefixWindowsInFront(this._wineKey, this._icon.pid, null);
+            return prefixWindowsInFront(this._wineKey, this._icon.pid, this._cancellable);
         return Promise.resolve(global.display.list_all_windows().filter(window => window.get_pid() === this._icon.pid));
     }
 
@@ -293,9 +296,6 @@ export class XEmbedTrayIcon {
     }
 
     _updateStyle() {
-        if (this._isDestroyed)
-            return;
-
         const {enableCustom, baseStyle, hoverStyle} = trayIconStyleFor(this.actor, this._settings, {withColors: false});
         applyIconChrome(this.actor, this._settings, enableCustom);
 
@@ -311,10 +311,7 @@ export class XEmbedTrayIcon {
     }
 
     destroy() {
-        if (this._isDestroyed)
-            return;
-        this._isDestroyed = true;
-
+        this._cancellable.cancel();
         disposeAll(this, 'destroy', '_draggable', '_tooltip');
         clearIds(this, removeTimer, '_pendingClickId');
         disconnectAll(this, this._settings, '_settingsSignals');

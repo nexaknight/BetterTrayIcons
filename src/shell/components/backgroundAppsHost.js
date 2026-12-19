@@ -249,14 +249,14 @@ export class BackgroundAppsHost {
         const {quickSettings, original, hadOwnSync, disposeId, openSignalId} = this._attachments.get(toggle);
         this._attachments.delete(toggle);
         quickSettings.menu.disconnect(openSignalId);
-        if (isDisposed(toggle))
-            return;
-        toggle.disconnect(disposeId);
-        if (hadOwnSync)
-            toggle._syncVisibility = original;
-        else
-            delete toggle._syncVisibility;
-        toggle._syncVisibility();
+        if (!isDisposed(toggle)) {
+            toggle.disconnect(disposeId);
+            if (hadOwnSync)
+                toggle._syncVisibility = original;
+            else
+                delete toggle._syncVisibility;
+            toggle._syncVisibility();
+        }
     }
 
     _leaveToggle() {
@@ -932,8 +932,6 @@ export class BackgroundAppsHost {
     // The icons belong to BTI and leave the rows before the shell's destroy
     // reaches them, the rows themselves go down with the shell's menu
     _onShellDestroyed() {
-        if (!this._toggle)
-            return;
         clearIds(this, removeTimer, '_mergeId', '_reopenId', '_closeMenusId', '_highlightId', '_inlineDropId');
         this._inline = null;
         this._drag = null;
@@ -972,12 +970,12 @@ export class BackgroundAppsHost {
 
     _restoreToggle() {
         const toggle = this._toggle;
-        if (!toggle)
-            return;
         this._toggle = null;
         this._quickSettings = null;
 
         disconnectSignal(this, global.stage, '_keyFocusSignalId');
+        // Dropping the rows moved the focus and queued one more sync
+        clearIds(this, removeTimer, '_highlightId');
         disconnectSignal(this, Main.layoutManager, '_monitorsSignalId');
         clearIds(this, id => global.compositor.get_laters().remove(id), '_scrollCapId');
         this._dropSwallowedPress();
@@ -998,7 +996,7 @@ export class BackgroundAppsHost {
         if (isAlive(stockBox))
             disconnectAll(this, stockBox, '_stockSignals');
         this._stockSignals = [];
-        if (isAlive(menu.actor))
+        if (isAlive(menu?.actor))
             disconnectSignal(this, menu, '_menuSignalId');
         this._menuSignalId = 0;
         if (isAlive(quickSettingsBox))
@@ -1007,7 +1005,7 @@ export class BackgroundAppsHost {
         if (isAlive(toggle))
             disconnectSignal(this, toggle, '_titleSignalId');
         this._titleSignalId = 0;
-        if (isAlive(this._section.actor))
+        if (isAlive(this._section?.actor))
             this._section.destroy();
         this._section = null;
         if (isAlive(this._scroll))
@@ -1016,15 +1014,13 @@ export class BackgroundAppsHost {
         if (isAlive(this._prefsItem))
             this._prefsItem.destroy();
         this._prefsItem = null;
-        if (!isAlive(toggle) || !isAlive(stockBox))
-            return;
-
-        const stockRows = stockRowsOf(toggle);
-        stockRows.forEach(stockRow => (stockRow.visible = true));
-        toggle._listTitle.visible = stockRows.length > 0;
-        toggle.title = backgroundAppsTitle(stockRows.length);
-
-        toggle._syncVisibility();
+        if (isAlive(toggle) && isAlive(stockBox)) {
+            const stockRows = stockRowsOf(toggle);
+            stockRows.forEach(stockRow => (stockRow.visible = true));
+            toggle._listTitle.visible = stockRows.length > 0;
+            toggle.title = backgroundAppsTitle(stockRows.length);
+            toggle._syncVisibility();
+        }
     }
 }
 
@@ -1249,14 +1245,14 @@ const BackgroundAppRow = GObject.registerClass({GTypeName: 'BetterTrayIconsBackg
 
         releaseIcon() {
             const actor = this.iconActor;
-            if (isDisposed(actor))
-                return;
-            delete actor._trayTitleChanged;
-            delete actor._trayRowSlot;
-            actor._trayRestyle();
-            delete actor._trayGrabManagers;
-            actor.reactive = true;
-            actor.get_parent()?.remove_child(actor);
+            if (!isDisposed(actor)) {
+                delete actor._trayTitleChanged;
+                delete actor._trayRowSlot;
+                actor._trayRestyle();
+                delete actor._trayGrabManagers;
+                actor.reactive = true;
+                actor.get_parent()?.remove_child(actor);
+            }
         }
     });
 

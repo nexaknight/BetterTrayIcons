@@ -17,7 +17,7 @@ import {
     SCROLL_ACTION_DEFAULT,
 } from '../../shared/appConfig.js';
 import {clearIds, debounceTo, disconnectSignal, disconnectAll, disposeAll, removeTimer, ruleDispatcher} from '../../shared/lifecycle.js';
-import {getItemAddress, refreshPropertyOnProxy, refreshStringOnProxy, refreshToolTipOnProxy} from '../dbusCalls.js';
+import {callItem, getItemAddress, refreshPropertyOnProxy, refreshStringOnProxy, refreshToolTipOnProxy} from '../dbusCalls.js';
 import {identifyApp, resolveTrayIcon} from '../icons/iconResolver.js';
 import {pickDisplayTitle} from '../identity/appId.js';
 import {forgetItem} from '../identity/itemSplit.js';
@@ -26,7 +26,18 @@ import {attachStatusIcon, setBadgeContent, setIconContent} from '../icons/iconCo
 import {connectColorSetChanges, refreshTrayStyle, syncHoverStyle} from '../trayStyle.js';
 import {connectSurfaceChanges} from '../actorPlacement.js';
 import {isDisposed, trackDisposal} from '../disposal.js';
-import {createPanelMenu, menuAnchorFor, menuManagerFor, panelMenuManagerFor, destroyMenuSafely, keepsOverflowOpen, releaseMenuGrabs, restoreMenuGrabs, restoreMenuGrabsOnFocus, POPUP_ANIMATION_NONE} from '../popupMenus.js';
+import {
+    createPanelMenu,
+    menuAnchorFor,
+    menuManagerFor,
+    panelMenuManagerFor,
+    destroyMenuSafely,
+    keepsOverflowOpen,
+    releaseMenuGrabs,
+    restoreMenuGrabs,
+    restoreMenuGrabsOnFocus,
+    POPUP_ANIMATION_NONE,
+} from '../popupMenus.js';
 import {addUnreadListener, inFrontActionFor, raiseApp, runningApp, unreadTargets} from '../features/launcherEntries.js';
 import {DBusMenuClient} from './dbusMenuClient.js';
 import {RemoteMenuPlacement} from './remoteMenuPlacement.js';
@@ -78,7 +89,7 @@ export class TrayIcon {
         this.id = getItemAddress(busName, objectPath);
         this.appId = null;
         this.actor = null;
-        this._isDestroyed = false;
+        this._cancellable = new Gio.Cancellable();
 
         this._updateDeferId = 0;
         this._lastUpdateRun = 0;
@@ -92,6 +103,8 @@ export class TrayIcon {
 
         this._proxySignals = [];
         this._gObjectSignals = [];
+        this._actorSignals = [];
+        this._iconScaleId = 0;
 
         this._menu = null;
         this._menuDropId = 0;
@@ -120,7 +133,7 @@ export class TrayIcon {
             const identity = await identifyApp(this._proxy, this.busName, this._settings,
                 appId => this._rekey(appId));
             this._scopeDesktopId = await scopeDesktopId(identity.pid);
-            if (this._isDestroyed) {
+            if (this._cancellable.is_cancelled()) {
                 forgetItem(this.id);
                 return;
             }
@@ -147,15 +160,14 @@ export class TrayIcon {
             this._configChanged();
             this._applyStoredConfig();
             await this._updateIcon();
-            if (this._isDestroyed)
-                return;
 
             this._swallow(this._updateTitle(), 'updateTitle');
             this._swallow(this._updateMenuPath(), 'updateMenuPath');
 
             this._onReady(this.id, this.actor);
         } catch (e) {
-            warn(`TrayIcon: Ident/Update failed: ${e.message}`);
+            if (!this._cancellable.is_cancelled())
+                warn(`TrayIcon: Ident/Update failed: ${e.message}`);
         }
     }
 
@@ -180,20 +192,20 @@ export class TrayIcon {
         };
         for (const [signal, handler] of Object.entries(handlers)) {
             this._proxySignals.push(
-                this._proxy.connectSignal(signal, this._guarded(handler))
+                this._proxy.connectSignal(signal, handler)
             );
         }
     }
 
     _connectPropertyChanges() {
         this._gObjectSignals.push(
-            this._proxy.connect('g-properties-changed', this._guarded((_p, changed) => {
+            this._proxy.connect('g-properties-changed', (_p, changed) => {
                 const unpacked = changed.deep_unpack();
                 if (unpacked['Menu'])
                     this._swallow(this._updateMenuPath(), 'updateMenuPath');
                 if (unpacked['IconName'] || unpacked['IconPixmap'] || unpacked['Status'])
                     this._queueUpdate();
-            }))
+            })
         );
     }
 
@@ -217,11 +229,10 @@ export class TrayIcon {
 
         this._settingsConnectId = this._settings.connect(
             'changed',
-            this._guarded(ruleDispatcher(rules))
+            ruleDispatcher(rules)
         );
 
-        this._colorSetWatch = connectColorSetChanges(this._settings,
-            this._guarded(() => this._applyColorSet()));
+        this._colorSetWatch = connectColorSetChanges(this._settings, () => this._applyColorSet());
     }
 
     _applyColorSet() {
@@ -237,15 +248,11 @@ export class TrayIcon {
         return changed;
     }
 
-    _guarded(fn) {
-        return (...args) => {
-            if (!this._isDestroyed)
-                fn.apply(this, args);
-        };
-    }
-
     _swallow(promise, label) {
-        promise.catch(e => warn(`${label} failed for ${this.id}: ${e.message}`));
+        promise.catch(e => {
+            if (!this._cancellable.is_cancelled())
+                warn(`${label} failed for ${this.id}: ${e.message}`);
+        });
     }
 
     // A resetting debounce would starve on apps that emit NewIcon faster than
@@ -285,11 +292,11 @@ export class TrayIcon {
         this._iconActor = attachStatusIcon(this.actor);
         // The resolved pixmap or SVG carries a fixed pixel size, so a new
         // monitor scale needs a fresh resolve.
-        this._iconActor.connect('resource-scale-changed', this._guarded(() => this._queueUpdate()));
+        this._iconScaleId = this._iconActor.connect('resource-scale-changed', () => this._queueUpdate());
 
-        connectSurfaceChanges(this.actor, this._guarded(() => this._applyColorSet()));
+        this._actorSignals.push(connectSurfaceChanges(this.actor, () => this._applyColorSet()));
 
-        this.actor.connect('notify::hover', this._guarded(() => {
+        this._actorSignals.push(this.actor.connect('notify::hover', () => {
             syncHoverStyle(this.actor);
 
             if (this.actor.hover && !this._tooltip._label.text)
@@ -315,7 +322,7 @@ export class TrayIcon {
         this._clickController = bindTrayClicks(this.actor, this._settings, this._draggable,
             action => this._executeAction(action));
 
-        this.actor.connect('scroll-event', (_actor, event) => this._onScroll(event));
+        this._actorSignals.push(this.actor.connect('scroll-event', (_actor, event) => this._onScroll(event)));
 
         refreshTrayStyle(this.actor, this._iconActor, this._settings);
     }
@@ -348,9 +355,7 @@ export class TrayIcon {
         if (!steps)
             return accumulated;
 
-        this._proxy.ScrollRemote(steps, orientation, (_result, err) => {
-            if (!err)
-                return;
+        callItem(this._proxy, 'Scroll', new GLib.Variant('(is)', [steps, orientation])).catch(err => {
             warnOnce(`Scroll:${this.appId}`, `${this.id} does not answer Scroll: ${err.message}`);
             if (err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
                 this._acceptsScroll = false;
@@ -361,7 +366,7 @@ export class TrayIcon {
     _executeAction(action, anchor = this.actor) {
         // 'drag-drop' is a config marker, not a click action. The drag starts
         // on mouse motion, so there's nothing to fire on long-press release.
-        if (this._isDestroyed || action === 'nothing' || action === 'drag-drop')
+        if (action === 'nothing' || action === 'drag-drop')
             return;
 
         switch (action) {
@@ -369,7 +374,7 @@ export class TrayIcon {
             this._activate(anchor);
             break;
         case 'secondary':
-            this._fireAndClose('SecondaryActivateRemote', anchor);
+            this._fireAndClose('SecondaryActivate', anchor);
             break;
         case 'menu': {
             // The click that closes a popup also fires here, which would
@@ -395,7 +400,7 @@ export class TrayIcon {
         });
         if (!app) {
             this._releaseMenuFocus(anchor);
-            debounceTo(this, '_activateId', 0, () => this._fireAndClose('ActivateRemote', anchor, null, true));
+            debounceTo(this, '_activateId', 0, () => this._fireAndClose('Activate', anchor, null, true));
             return;
         }
         if (app !== Shell.WindowTracker.get_default().focus_app) {
@@ -410,7 +415,7 @@ export class TrayIcon {
             return;
         }
         this._releaseMenuFocus(anchor);
-        debounceTo(this, '_activateId', 0, () => this._fireAndClose('ActivateRemote', anchor, app));
+        debounceTo(this, '_activateId', 0, () => this._fireAndClose('Activate', anchor, app));
     }
 
     // The app gets the keyboard from the popup grab, without it a toggling app
@@ -425,30 +430,30 @@ export class TrayIcon {
 
     // Items without Activate answer UnknownMethod, the click did nothing
     // and closing would gain nothing, so the close waits for the reply.
-    _fireAndClose(method, anchor, app = null, opensWindow = false) {
+    async _fireAndClose(method, anchor, app = null, opensWindow = false) {
         this._provideActivationToken(app);
-        this._proxy[method](0, 0, (_result, err) => {
-            // A closing menu pops its grab, so it has to be back before the
-            // close. Only a menu that stays open waits for the new window.
-            const awaitsWindow = opensWindow && !err && keepsOverflowOpen(this._settings);
-            if (awaitsWindow)
-                restoreMenuGrabsOnFocus();
-            else
-                restoreMenuGrabs();
-            if (this._isDestroyed)
-                return;
-            const isFailureKept = err && this._settings.get_boolean('keep-popup-on-failed-click');
-            if (isFailureKept) {
-                warnOnce(`${method}:${this.appId}`,
-                    `${this.id} does not answer ${method}, leaving the popup open: ${err.message}`);
-            }
-            // With keep-popup-after-click this reopens the popup the
-            // focused-app path closed before the Activate.
-            // A mirror taken down meanwhile leaves no popup to close
-            if (isDisposed(anchor) || (isFailureKept && !keepsOverflowOpen(this._settings)))
-                return;
-            this._onCloseMenu(anchor);
-        });
+        const err = await callItem(this._proxy, method, new GLib.Variant('(ii)', [0, 0]))
+            .then(() => null, callError => callError);
+        // A closing menu pops its grab, so it has to be back before the
+        // close. Only a menu that stays open waits for the new window.
+        const awaitsWindow = opensWindow && !err && keepsOverflowOpen(this._settings);
+        if (awaitsWindow)
+            restoreMenuGrabsOnFocus();
+        else
+            restoreMenuGrabs();
+        // The item or a mirror of it went down meanwhile, no popup to close
+        if (isDisposed(anchor))
+            return;
+        const isFailureKept = err && this._settings.get_boolean('keep-popup-on-failed-click');
+        if (isFailureKept) {
+            warnOnce(`${method}:${this.appId}`,
+                `${this.id} does not answer ${method}, leaving the popup open: ${err.message}`);
+        }
+        // With keep-popup-after-click this reopens the popup the
+        // focused-app path closed before the Activate.
+        if (isFailureKept && !keepsOverflowOpen(this._settings))
+            return;
+        this._onCloseMenu(anchor);
     }
 
     // On Wayland an app can only focus the window it shows with an activation
@@ -463,9 +468,7 @@ export class TrayIcon {
         const appInfo = app?.get_app_info() ??
             Gio.AppInfo.create_from_commandline(PLACEHOLDER_COMMAND_LINE, this.id, Gio.AppInfoCreateFlags.NONE);
         const token = context.get_startup_notify_id(appInfo, []);
-        this._proxy.ProvideXdgActivationTokenRemote(token, (_result, err) => {
-            if (!err)
-                return;
+        callItem(this._proxy, 'ProvideXdgActivationToken', new GLib.Variant('(s)', [token])).catch(err => {
             context.launch_failed(token);
             if (err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
                 this._acceptsActivationToken = false;
@@ -480,9 +483,6 @@ export class TrayIcon {
     }
 
     async _updateIcon() {
-        if (this._isDestroyed)
-            return;
-
         // _queueUpdate guards against a second timer, not a second run.
         // Without a generation the slower of two resolve roundtrips wins and
         // parks the icon on a stale status or pixmap.
@@ -497,7 +497,8 @@ export class TrayIcon {
             this._iconTint()
         );
 
-        if (this._isDestroyed || generation !== this._updateGen)
+        this._cancellable.set_error_if_cancelled();
+        if (generation !== this._updateGen)
             return;
 
         this._pixmapHash = pixmapHash;
@@ -566,7 +567,7 @@ export class TrayIcon {
             pid: this._pid,
             appId: this.appId,
             packagingKind: entry?.packaging,
-        }), this._guarded(() => this._queueUpdate()));
+        }), () => this._queueUpdate());
     }
 
     async _updateTitle() {
@@ -574,10 +575,10 @@ export class TrayIcon {
         let published = null;
         if (!getAppConfigValue(this._settings, this.appId, 'custom_title')) {
             const [title, toolTip] = await Promise.all([
-                refreshStringOnProxy(this._proxy, 'Title'),
-                refreshToolTipOnProxy(this._proxy),
+                refreshStringOnProxy(this._proxy, 'Title', this._cancellable),
+                refreshToolTipOnProxy(this._proxy, this._cancellable),
             ]);
-            if (this._isDestroyed || generation !== this._titleGen)
+            if (generation !== this._titleGen)
                 return;
             published = {title, toolTip};
         }
@@ -598,11 +599,7 @@ export class TrayIcon {
     }
 
     async _updateMenuPath() {
-        if (this._isDestroyed)
-            return;
-        const path = await refreshPropertyOnProxy(this._proxy, 'Menu');
-        if (this._isDestroyed)
-            return;
+        const path = await refreshPropertyOnProxy(this._proxy, 'Menu', {cancellable: this._cancellable});
         if (this._menuClient && path !== this._menuPath)
             disposeAll(this, 'destroy', '_menuClient');
         this._menuPath = path;
@@ -621,7 +618,7 @@ export class TrayIcon {
             // The path can arrive after the item registered
             if (!this._menuPath)
                 await this._updateMenuPath();
-            if (this._isDestroyed || isDisposed(anchor))
+            if (isDisposed(anchor))
                 return;
             if (!this._menuPath) {
                 this._fallbackToRemoteContextMenu(anchor, 'no menu path');
@@ -629,11 +626,11 @@ export class TrayIcon {
             }
 
             await this._ensureMenuClient();
-            if (this._isDestroyed || isDisposed(anchor))
+            if (isDisposed(anchor))
                 return;
 
             await this._buildMenu(anchor);
-            if (this._isDestroyed || isDisposed(anchor)) {
+            if (isDisposed(anchor)) {
                 this._disposeMenu();
                 return;
             }
@@ -641,6 +638,8 @@ export class TrayIcon {
             this._presentMenu(anchor);
         } catch (e) {
             this._disposeMenu();
+            if (this._cancellable.is_cancelled())
+                return;
             // An app can advertise a menu path and still serve a menu we
             // cannot build, its own ContextMenu still works.
             this._fallbackToRemoteContextMenu(anchor, `menu failed to build, ${e.message}`);
@@ -668,7 +667,7 @@ export class TrayIcon {
         await this._menuClient.buildMenu(this._menu);
         if (!this._menu.isEmpty() || !await this._menuClient?.waitForLayout())
             return;
-        if (this._isDestroyed || isDisposed(anchor))
+        if (isDisposed(anchor))
             return;
         this._createMenu(anchor);
         await this._menuClient.buildMenu(this._menu);
@@ -677,8 +676,6 @@ export class TrayIcon {
     // The app draws this menu itself, so a report of a centred or missing menu
     // needs the reason in the journal
     _fallbackToRemoteContextMenu(anchor, reason) {
-        if (!this._proxy)
-            return;
         warn(`${this.id} (${this.appId}) shows its own menu, ${reason}`);
         const [x, y] = global.get_pointer();
         disposeAll(this, 'cancel', '_remoteMenuPlacement');
@@ -686,7 +683,7 @@ export class TrayIcon {
             this._remoteMenuPlacement = new RemoteMenuPlacement(this._pid, anchor);
         // Shell menus sit above every app window and would hide the app's menu
         panelMenuManagerFor(anchor).activeMenu?.close();
-        this._proxy.ContextMenuRemote(x, y);
+        this._swallow(callItem(this._proxy, 'ContextMenu', new GLib.Variant('(ii)', [x, y])), 'ContextMenu');
     }
 
     async _ensureMenuClient() {
@@ -754,25 +751,27 @@ export class TrayIcon {
     }
 
     destroy() {
-        if (this._isDestroyed)
-            return;
-        this._isDestroyed = true;
+        this._cancellable.cancel();
         forgetItem(this.id);
 
         this._unreadUnsub?.();
         this._unreadUnsub = null;
 
+        if (!isDisposed(this.actor)) {
+            disconnectSignal(this, this._iconActor, '_iconScaleId');
+            disconnectAll(this, this.actor, '_actorSignals');
+        }
         disposeAll(this, 'destroy', '_draggable', '_clickController', '_tooltip');
         disconnectSignal(this, this._settings, '_settingsConnectId');
         disposeAll(this, 'disconnect', '_colorSetWatch');
-        clearIds(this, removeTimer, '_updateDeferId', '_titleDeferId', '_menuDropId', '_activateId');
-
         disconnectAll(this, this._proxy, '_proxySignals', 'disconnectSignal');
         disconnectAll(this, this._proxy, '_gObjectSignals');
 
         this._disposeMenu();
         disposeAll(this, 'destroy', '_menuClient');
         disposeAll(this, 'cancel', '_remoteMenuPlacement');
+        // Closing the menu above queued one more drop
+        clearIds(this, removeTimer, '_updateDeferId', '_titleDeferId', '_menuDropId', '_activateId');
 
         if (!isDisposed(this.actor))
             this.actor.destroy();

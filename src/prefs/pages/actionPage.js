@@ -86,7 +86,12 @@ export class ActionPage extends Adw.PreferencesPage {
         });
 
         // Only Quick Settings puts the icons in a list that scrolls
-        const scrollHelp = createHelpButton(_('Forward to the App sends your mouse wheel to the app behind the icon. Apps that support it react, for example by switching devices or changing the volume. Most apps take the wheel and do nothing with it.\n\nIn Background Apps mode the wheel then no longer scrolls the Quick Settings list while the pointer is over such an icon, because the event goes to the app. To keep the list scrolling, set this to None and pick Forward only for the apps that use it, in their own settings under Applications.'), {compact: true});
+        const scrollHelp = createHelpButton(_(
+            'Forward to the App sends your mouse wheel to the app behind the icon. Apps that support it react, for example ' +
+            'by switching devices or changing the volume. Most apps take the wheel and do nothing with it.\n\n' +
+            'In Background Apps mode the wheel then no longer scrolls the Quick Settings list while the pointer is over ' +
+            'such an icon, because the event goes to the app. To keep the list scrolling, set this to None and pick ' +
+            'Forward only for the apps that use it, in their own settings under Applications.'), {compact: true});
         bindVisibility(this._settings, 'display-mode', scrollHelp, 'background-apps');
         group.add(createComboRow({
             title: _('Scroll'),

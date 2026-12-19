@@ -107,9 +107,6 @@ export class XEmbedTrayBridge {
     }
 
     _stop() {
-        if (!this._tray)
-            return;
-
         // Cancel in-flight creations so their awaits short-circuit before
         // they touch torn-down state.
         for (const cancellable of this._pendingCreates.values())
@@ -127,7 +124,7 @@ export class XEmbedTrayBridge {
             wrapper.destroy();
         this._wrappers.clear();
 
-        this._tray.unmanage_screen();
+        this._tray?.unmanage_screen();
         this._tray = null;
     }
 

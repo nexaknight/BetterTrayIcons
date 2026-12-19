@@ -6,7 +6,17 @@ import {gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions
 import {watchKeys} from '../../shared/lifecycle.js';
 import {DRAWER_TOGGLE_ICON_KEYS, TOGGLE_ICON_KEYS, drawerToggleIconKey} from '../../shared/toggleIconKeys.js';
 
-import {createRangeRow, createSegmentedRow, createIconEmojiPickerRow, createSwitchRow, bindGroupsVisible, bindVisibility, createIconColorRows, createExpanderSection, createColorSetRow} from '../components/row.js';
+import {
+    createRangeRow,
+    createSegmentedRow,
+    createIconEmojiPickerRow,
+    createSwitchRow,
+    bindGroupsVisible,
+    bindVisibility,
+    createIconColorRows,
+    createExpanderSection,
+    createColorSetRow,
+} from '../components/row.js';
 import {buildPrefsWidget} from '../components/page.js';
 import {createSpacingGroup, createCustomStyleSwitchGroup, createShapeGroup} from '../components/group.js';
 import {createDialogGearButton} from '../components/button.js';

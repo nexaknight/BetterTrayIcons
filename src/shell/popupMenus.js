@@ -238,9 +238,12 @@ export function restoreMenuGrabsOnFocus() {
 
 export function restoreMenuGrabs() {
     const released = _releasedGrabs;
-    if (!released)
-        return;
     _releasedGrabs = null;
+    if (released)
+        pushGrabsBack(released);
+}
+
+function pushGrabsBack(released) {
     clearIds(released, removeTimer, 'timeoutId');
     disconnectSignal(released, global.display, 'focusWindowId');
     disconnectSignal(released, released.focus, 'focusDestroyId');
@@ -382,8 +385,11 @@ export class FlyoutMenu extends PopupMenu.PopupMenu {
     }
 
     _releaseGrab() {
-        if (!this._grab)
-            return;
+        if (this._grab)
+            this._popGrab();
+    }
+
+    _popGrab() {
         const layer = Main.layoutManager.uiGroup;
         disconnectSignal(this, layer, '_capturedEventId');
         Main.popModal(this._grab);

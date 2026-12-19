@@ -231,11 +231,11 @@ class TrayMirror {
         clearIds(this, removeTimer, '_embedReturnId');
         const lent = this._lentEmbed;
         this._lentEmbed = null;
-        if (!lent || isDisposed(lent.source))
-            return;
-        lent.embed.set_translation(0, 0, 0);
-        lent.embed.opacity = lent.opacity;
-        reallocate(lent.embed);
+        if (lent && !isDisposed(lent.source)) {
+            lent.embed.set_translation(0, 0, 0);
+            lent.embed.opacity = lent.opacity;
+            reallocate(lent.embed);
+        }
     }
 
     _restyle() {

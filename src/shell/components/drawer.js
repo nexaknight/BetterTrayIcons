@@ -140,9 +140,8 @@ export class Drawer extends OverflowSurface {
     }
 
     _dropGrab() {
-        if (!this._grab)
-            return;
-        Main.popModal(this._grab);
+        if (this._grab)
+            Main.popModal(this._grab);
         this._grab = null;
     }
 

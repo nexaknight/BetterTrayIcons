@@ -89,7 +89,9 @@ export class GeneralPage extends Adw.PreferencesPage {
             title: _('Show on All Monitors'),
             settings: this._settings,
             key: 'show-on-all-monitors',
-            help: _('Shows the tray on the panels Dash to Panel draws on your other monitors. One shared icon order on every panel. In Background Apps mode the list follows the Quick Settings you open.'),
+            help: _(
+                'Shows the tray on the panels Dash to Panel draws on your other monitors. One shared icon order on every ' +
+                'panel. In Background Apps mode the list follows the Quick Settings you open.'),
         });
         // Rows stack above whatever else a group holds, so the switch takes a
         // group of its own to sit under the cards. Only the shell knows
@@ -235,7 +237,14 @@ export class GeneralPage extends Adw.PreferencesPage {
             })],
             badge: {text: _('Experimental')},
             keepTextWhole: true,
-            help: _('Many apps hide themselves to the tray when their icon is clicked a second time while they are in front. Some apps do not support that. This setting gives them a similar behavior.\n\n• Per App: set it for each app under Applications. Apps that already hide to the tray keep their own behavior.\n• Minimize: applies to every app. A second click minimizes the app, and it stays visible in the dock.\n• Close: closes the app’s window in front. Some apps quit entirely instead of staying in the tray, and unsaved work can be lost.'),
+            help: _(
+                'Many apps hide themselves to the tray when their icon is clicked a second time while they are in front. Some ' +
+                'apps do not support that. This setting gives them a similar behavior.\n\n' +
+                '• Per App: set it for each app under Applications. Apps that already hide to the tray keep their own ' +
+                'behavior.\n' +
+                '• Minimize: applies to every app. A second click minimizes the app, and it stays visible in the dock.\n' +
+                '• Close: closes the app’s window in front. Some apps quit entirely instead of staying in the tray, and ' +
+                'unsaved work can be lost.'),
         }));
     }
 

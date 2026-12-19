@@ -158,16 +158,15 @@ export class ForeignItems {
         disconnectAll(item, this._getSettings(), 'settingsIds');
         disposeAll(item, 'disconnect', 'colorWatch');
         disposeAll(item, 'destroy', 'draggable');
-        if (isDisposed(item.actor))
-            return;
-
-        disconnectAll(item, item.actor, 'actorIds');
-        // Another row can stand on the same actor and still needs the watch.
-        if (!this._watchFor(item.actor))
-            disconnectSignal(item.watch, item.actor, 'handlerId');
-        if (item.actor instanceof St.Widget)
-            item.actor.set_style(item.ownStyle);
-        item.actor.get_parent()?.remove_child(item.actor);
+        if (!isDisposed(item.actor)) {
+            disconnectAll(item, item.actor, 'actorIds');
+            // Another row can stand on the same actor and still needs the watch.
+            if (!this._watchFor(item.actor))
+                disconnectSignal(item.watch, item.actor, 'handlerId');
+            if (item.actor instanceof St.Widget)
+                item.actor.set_style(item.ownStyle);
+            item.actor.get_parent()?.remove_child(item.actor);
+        }
     }
 
     _watchFor(actor) {

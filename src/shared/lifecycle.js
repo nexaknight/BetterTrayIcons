@@ -4,11 +4,7 @@ export const removeTimer = id => GLib.source_remove(id);
 
 export function disposeAll(target, method, ...props) {
     for (const prop of props) {
-        if (!target[prop])
-            continue;
-        try {
-            target[prop][method]();
-        } catch { /* already disposed, or the teardown method threw */ }
+        target[prop]?.[method]();
         target[prop] = null;
     }
 }
@@ -43,14 +39,8 @@ export function disconnectSignal(target, source, prop) {
 
 // Gio.DBusProxy wants 'disconnectSignal' rather than 'disconnect'.
 export function disconnectAll(target, source, prop, method = 'disconnect') {
-    const ids = target[prop];
-    if (!Array.isArray(ids))
-        return;
-    for (const id of ids) {
-        try {
-            source[method](id);
-        } catch {}
-    }
+    for (const id of target[prop] ?? [])
+        source[method](id);
     target[prop] = [];
 }
 

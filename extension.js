@@ -50,9 +50,13 @@ export default class BetterTrayIconsExtension extends Extension {
 
         // Defer one mainloop iteration so a conflicting tray extension's
         // teardown can release the SNI name and X11 tray selection first.
+        this._enableCancellable = new Gio.Cancellable();
         this._enableTimeoutId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             this._enableTimeoutId = 0;
-            this._realEnable();
+            this._realEnable(this._enableCancellable).catch(e => {
+                if (!isCancelledError(e))
+                    error(`Enable failed: ${e.message}`, e);
+            });
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -71,7 +75,7 @@ export default class BetterTrayIconsExtension extends Extension {
         disconnectAll(this, this._settings, '_settingsSignals');
         disconnectSignal(this, this._fileMonitor, '_fileMonitorSignalId');
 
-        disposeAll(this, 'cancel', '_fileMonitor', '_syncCancellable');
+        disposeAll(this, 'cancel', '_enableCancellable', '_fileMonitor', '_syncCancellable');
         restoreMenuGrabs();
         disposeAll(this, 'disable', '_xembedBridge', '_sniWatcher');
         this._teardownRenderer();
@@ -88,50 +92,37 @@ export default class BetterTrayIconsExtension extends Extension {
         this._settings = null;
     }
 
-    async _realEnable() {
-        // A disable and a fresh enable during the load would leave this
-        // run's settings handlers behind, firing on a settings object that
-        // the next disable already dropped
-        const api = this.api;
-        try {
-            const interfaces = await loadInterfaces(this.dir);
-            if (this.api !== api)
-                return;
+    async _realEnable(cancellable) {
+        const interfaces = await loadInterfaces(this.dir, cancellable);
+        cancellable.set_error_if_cancelled();
 
-            this._settings = this.getSettings();
-            migrateMinimizeWhenFocused(this._settings);
+        this._settings = this.getSettings();
+        migrateMinimizeWhenFocused(this._settings);
 
-            this._settingsSignals = [];
+        this._settingsSignals = [];
 
+        this._setupAutoSync();
+        this._setupAutoPush();
+        this._connectSettings(['enable-auto-sync', 'sync-file-path'], () => {
             this._setupAutoSync();
             this._setupAutoPush();
-            this._connectSettings(['enable-auto-sync', 'sync-file-path'], () => {
-                this._setupAutoSync();
-                this._setupAutoPush();
-            });
+        });
 
-            enablePanelCopies();
-            this._traySink = new TraySink();
+        enablePanelCopies();
+        this._traySink = new TraySink();
+        this._buildRenderer();
+        this._connectSettings(['display-mode'], () => {
+            this._teardownRenderer();
             this._buildRenderer();
-            this._connectSettings(['display-mode'], () => {
-                this._teardownRenderer();
-                this._buildRenderer();
-            });
+        });
 
-            enableLauncherEntries();
+        enableLauncherEntries();
 
-            this._sniWatcher = new SniWatcher(interfaces, this._traySink, this._settings);
-            this._sniWatcher.enable();
+        this._sniWatcher = new SniWatcher(interfaces, this._traySink, this._settings);
+        this._sniWatcher.enable();
 
-            this._xembedBridge = new XEmbedTrayBridge(this._settings, this._traySink);
-            this._xembedBridge.enable();
-        } catch (e) {
-            // The idle_add puts this outside the shell's own enable error
-            // handling, so nothing else would tear down what got built
-            // before the throw.
-            error(`Fatal Error during enable: ${e.message}`, e);
-            this.disable();
-        }
+        this._xembedBridge = new XEmbedTrayBridge(this._settings, this._traySink);
+        this._xembedBridge.enable();
     }
 
     // Only one renderer exists at a time. The Background Apps host stands in
