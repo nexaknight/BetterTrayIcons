@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.4](https://github.com/nexaknight/BetterTrayIcons/compare/v3.5.3...v3.5.4) (2026-12-19)
+
+
+### Bug Fixes
+
+* show electron 43 tray icons and clean up teardown ([75f1e03](https://github.com/nexaknight/BetterTrayIcons/commit/75f1e033542bbc681d7ff5632140de7b8051d168))
+
 ## [3.5.3](https://github.com/nexaknight/BetterTrayIcons/compare/v3.5.2...v3.5.3) (2026-12-06)
 
 
